@@ -1,6 +1,7 @@
 "use client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardTitle } from "@/components/ui/card";
+import { Cpu } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { redirect, useSearchParams } from "next/navigation";
@@ -57,7 +58,7 @@ export default function Gallery() {
     }, [page]);
     return (
         <div className="flex flex-col justify-center items-center h-screen w-screen bg-gray-600">
-            <header className=" bg-gray-800 text-white p-6 shadow-md h-[10vh] flex gap-3 items-center justify-between w-full">
+            <header className=" bg-gray-800 text-white p-4 sm:p-6 shadow-md h-[10vh] flex gap-3 items-center justify-between w-full">
                 <div className="flex flex-row gap-1 items-center justify-center">
                     <Link href={"/"}>
                         <div className="flex flex-row gap-1 items-center justify-center">
@@ -66,13 +67,32 @@ export default function Gallery() {
                                 alt="VisuWorld Logo"
                                 width={200}
                                 height={200}
-                                className="h-14 w-auto"
+                                className="h-9 w-auto sm:h-14"
                             />
-                            <div className="text-2xl font-bold">VisuWorld</div>
+                            <div className="text-lg font-bold sm:text-2xl">
+                                VisuWorld
+                            </div>
                         </div>
                     </Link>
                 </div>
-                <div>
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                    <Button
+                        onClick={() => redirect("/gpu")}
+                        variant="outline"
+                        size="icon"
+                        aria-label="Open GPU Lab"
+                        title="GPU Lab"
+                        className="border-gray-500 bg-transparent text-white hover:bg-gray-700 hover:text-white sm:hidden"
+                    >
+                        <Cpu className="size-4" aria-hidden="true" />
+                    </Button>
+                    <Button
+                        onClick={() => redirect("/gpu")}
+                        variant="outline"
+                        className="hidden border-gray-500 bg-transparent text-white hover:bg-gray-700 hover:text-white sm:inline-flex"
+                    >
+                        GPU Lab
+                    </Button>
                     <Button
                         onClick={() =>
                             redirect(
@@ -80,11 +100,11 @@ export default function Gallery() {
                             )
                         }
                         disabled={parseInt(page) <= 1}
+                        className="h-8 px-3 text-xs sm:h-9 sm:px-4 sm:text-sm"
                     >
                         Previous
                     </Button>
                     <Button
-                        className="ml-2"
                         onClick={() =>
                             redirect(
                                 "/gallery?page_number=" + (parseInt(page) + 1)
@@ -93,6 +113,7 @@ export default function Gallery() {
                         disabled={
                             results.length < 5 || nextResults.length === 0
                         }
+                        className="h-8 px-3 text-xs sm:h-9 sm:px-4 sm:text-sm"
                     >
                         Next
                     </Button>

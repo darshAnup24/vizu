@@ -170,6 +170,17 @@ function Page() {
                                     <div className="border-t border-white"></div>
                                     <Button
                                         onClick={() => {
+                                            router.push("/gpu");
+                                            setSheetOpen(false);
+                                        }}
+                                        size={"lg"}
+                                        className="w-full font-medium text-2xl bg-transparent hover:bg-transparent"
+                                    >
+                                        GPU Lab
+                                    </Button>
+                                    <div className="border-t border-white"></div>
+                                    <Button
+                                        onClick={() => {
                                             setFullScreen(!fullScreen);
                                             setSheetOpen(false); // Close the sheet
                                         }}
@@ -206,6 +217,13 @@ function Page() {
                         className="transition duration-200 ease-in-out text-xl px-4 py-2 rounded-lg text-white"
                     >
                         Gallery
+                    </Button>
+                    <Button
+                        onClick={() => router.push("/gpu")}
+                        size={"lg"}
+                        className="transition duration-200 ease-in-out text-xl px-4 py-2 rounded-lg text-white"
+                    >
+                        GPU Lab
                     </Button>
                     <Button
                         onClick={() => setFullScreen(!fullScreen)}

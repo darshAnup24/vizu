@@ -1,9 +1,11 @@
 # file: main.py
 
+import json
 import os
 from datetime import datetime
 from typing import List
 
+import requests
 from bson import ObjectId
 from chromadb import PersistentClient
 from dotenv import load_dotenv
@@ -31,6 +33,23 @@ collection = chroma.get_or_create_collection(CHROMA_COLLECTION)
 google_model_client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
 GOOGLE_FLASH_MODEL = os.getenv("GOOGLE_FLASH_MODEL", "gemini-3.8-flash")
 GOOGLE_PRO_MODEL = os.getenv("GOOGLE_PRO_MODEL", "gemini-3.8-pro")
+
+# Fallback providers, used in order when the primary Gemini call fails.
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
+GEMINI_URL = os.getenv(
+    "GEMINI_URL",
+    f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
+)
+
+GROQ_URL = os.getenv(
+    "GROQ_URL", "https://api.groq.com/openai/v1/chat/completions"
+)
+try:
+    GROQ_MODELS = json.loads(os.getenv("GROQ_MODELS", "[]"))
+except (TypeError, json.JSONDecodeError):
+    GROQ_MODELS = []
+
 
 # ----- NEW: MongoDB client & 'shaders' collection -----
 MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017")
@@ -907,36 +926,135 @@ vec3 opLimitedRepetition( in vec3 p, in float s, in vec3 l, in sdf3d primitive )
     return context
 
 
+def build_compact_prompt(user_prompt: str, code: str = None) -> str:
+    """Small prompt for providers with low token-per-request limits (e.g. Groq)."""
+    instructions = (
+        "Write a WebGL fragment shader. Output only GLSL code, no markdown.\n"
+        "Do not include #version directives. The final result must go to gl_FragColor.\n"
+        "You may declare these uniforms: uniform float iTime; uniform vec2 iResolution; "
+        "uniform vec2 iMouse; uniform sampler2D iChannel0.\n"
+        "Normalize iMouse before use. SDFs and smoothing functions are encouraged.\n\n"
+    )
+    if code:
+        instructions += f"Modify this existing shader as requested:\n{code}\n\n"
+    instructions += f"Request: {user_prompt}\n"
+    return instructions
+
+
+def _redact_secrets(message: str) -> str:
+    """Keeps API keys out of logs and raised errors."""
+    secrets = [os.getenv("GOOGLE_API_KEY"), GEMINI_API_KEY]
+    secrets.extend(
+        entry.get("api_key") for entry in GROQ_MODELS if isinstance(entry, dict)
+    )
+    for secret in secrets:
+        if secret:
+            message = message.replace(secret, "***")
+    return message
+
+
+def _call_groq(model: str, api_key: str, prompt: str) -> str:
+    response = requests.post(
+        GROQ_URL,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        timeout=60,
+    )
+    response.raise_for_status()
+    return response.json()["choices"][0]["message"]["content"].strip()
+
+
+def _call_fallback_gemini(prompt: str) -> str:
+    response = requests.post(
+        GEMINI_URL,
+        headers={
+            "x-goog-api-key": GEMINI_API_KEY,
+            "Content-Type": "application/json",
+        },
+        json={"contents": [{"parts": [{"text": prompt}]}]},
+        timeout=60,
+    )
+    response.raise_for_status()
+    return response.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+
+
+def generate_text_with_fallback(
+    prompt: str, isPro: bool, compact_prompt: str = None
+) -> str:
+    """Try primary Gemini, fallback Gemini, then each configured Groq key."""
+    primary_model = GOOGLE_PRO_MODEL if isPro else GOOGLE_FLASH_MODEL
+    providers = [
+        (
+            "Gemini primary",
+            lambda: google_model_client.models.generate_content(
+                model=primary_model, contents=prompt
+            ).text.strip(),
+        )
+    ]
+
+    if GEMINI_API_KEY:
+        providers.append(("Gemini fallback", lambda: _call_fallback_gemini(prompt)))
+
+    for index, entry in enumerate(GROQ_MODELS, start=1):
+        if not isinstance(entry, dict):
+            continue
+        model, api_key = entry.get("model"), entry.get("api_key")
+        if not model or not api_key:
+            continue
+        providers.append(
+            (
+                f"Groq {index} ({model})",
+                lambda m=model, k=api_key, p=compact_prompt or prompt: _call_groq(m, k, p),
+            )
+        )
+
+    errors = []
+    for name, call in providers:
+        try:
+            return call()
+        except Exception as exc:
+            detail = _redact_secrets(f"{type(exc).__name__}: {exc}")
+            errors.append(f"{name}: {detail[:300]}")
+            print(f"[shader fallback] {errors[-1]}")
+
+    raise RuntimeError("All shader generation providers failed: " + " | ".join(errors))
+
+
 def generate_shader(user_prompt: str, isPro: bool) -> str:
     """
-    Queries ChromaDB, builds a final prompt for Google GenAI, and returns
-    the generated shader code.
+    Queries ChromaDB, builds a final prompt, and returns generated shader code
+    using the Gemini/Groq fallback chain.
     """
     results = query_chroma(user_prompt)
     final_prompt = build_prompt(user_prompt, results)
-
-    GOOGLE_MODEL = GOOGLE_PRO_MODEL if isPro else GOOGLE_FLASH_MODEL
-    response = google_model_client.models.generate_content(model=GOOGLE_MODEL, contents=final_prompt)
-    return response.text.strip()
+    compact_prompt = build_compact_prompt(user_prompt)
+    return generate_text_with_fallback(final_prompt, isPro, compact_prompt)
 
 
 def modify_shader(user_prompt: str, shader_code: str, isPro: bool) -> str:
-    """
-    Modifies the shader code based on the user's prompt.
-    This is just a placeholder for the actual modification logic.
-    """
+    """Modifies shader code using the Gemini/Groq fallback chain."""
     results = query_chroma(user_prompt)
     final_prompt = build_prompt(user_prompt, results, shader_code)
-
-    GOOGLE_MODEL = GOOGLE_PRO_MODEL if isPro else GOOGLE_FLASH_MODEL
-    response = google_model_client.models.generate_content(model=GOOGLE_MODEL, contents=final_prompt)
-    return response.text.strip()
+    compact_prompt = build_compact_prompt(user_prompt, shader_code)
+    return generate_text_with_fallback(final_prompt, isPro, compact_prompt)
 
 
 # --------------------
 # FastAPI Application
 # --------------------
 app = FastAPI(title="Shader Generation API", version="1.0.0")
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"status": "ok"}
+
 
 app.add_middleware(
     CORSMiddleware,

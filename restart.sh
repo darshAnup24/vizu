@@ -29,7 +29,11 @@ rm -rf "$ROOT_DIR/frontend/.next"
 
 (
     cd "$ROOT_DIR/backend"
-    nohup python -m uvicorn main:app --host 0.0.0.0 --port 8000 > "$LOG_DIR/backend.log" 2>&1 &
+    PYTHON=python
+    if [[ -x venv/bin/python ]]; then
+        PYTHON=venv/bin/python
+    fi
+    nohup "$PYTHON" -m uvicorn main:app --host 0.0.0.0 --port 8000 > "$LOG_DIR/backend.log" 2>&1 &
     echo $! > "$LOG_DIR/backend.pid"
 )
 
